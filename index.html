@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' blob:; img-src blob: data:; font-src blob:; frame-src blob:; base-uri 'none'; form-action 'none'">
+<title>Private Preview</title>
+<style>
+body{font:16px system-ui,sans-serif;margin:0;color:#263247}#gate{min-height:100vh;display:grid;place-items:center;text-align:center;padding:24px;box-sizing:border-box;background:#f7f8fb}
+</style>
+</head>
+<body><main id="gate">Restricted preview. A valid access link is required.</main>
+<script>
+(async () => {
+ const revision = "4b3ca5f8ea8e3e0914969b4f";
+ const match = /^#k=([A-Za-z0-9_-]{43})$/.exec(location.hash);
+ if (!match) return;
+ const gate = document.getElementById("gate");
+ const urls = new Map();
+ const plates = new Map();
+ const decode = s => Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")), a=>a.charCodeAt(0));
+ const decoder = new TextDecoder("utf-8",{fatal:true});
+ const toBlob = (bytes,type) => URL.createObjectURL(new Blob([bytes],{type}));
+ let key;
+ async function load(part) {
+   const response = await fetch("./data/"+part+".enc?v="+revision,{cache:"no-store",referrerPolicy:"no-referrer"});
+   if (!response.ok) throw new Error("Unavailable");
+   const bytes = new Uint8Array(await response.arrayBuffer());
+   if (bytes.length < 28) throw new Error("Truncated");
+   return crypto.subtle.decrypt({name:"AES-GCM",iv:bytes.subarray(0,12),
+     additionalData:new TextEncoder().encode(part),tagLength:128},key,bytes.subarray(12));
+ }
+ const json = async name => JSON.parse(decoder.decode(await load(name)));
+ function node(doc,name,value) {
+   const element = doc.createElement(name);
+   if (value !== undefined) element.textContent = value;
+   return element;
+ }
+ function add(doc,parent,name,value) {
+   const element = node(doc,name,value);
+   parent.append(element);
+   return element;
+ }
+ function pop(label) {
+   const win = window.open("about:blank","_blank");
+   if (!win) return null;
+   const doc = win.document;
+   doc.open();
+   doc.write('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex,nofollow,noarchive"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body></body></html>');
+   doc.close();
+   win.opener = null;
+   doc.title = label;
+   add(doc,doc.head,"style","body{font:16px/1.5 system-ui;margin:0;background:#f6f8fb;color:#18253a}main{margin:32px auto;max-width:1050px;padding:0 22px}nav{display:flex;gap:12px;flex-wrap:wrap;align-items:center}button,.dl{background:#8a064c;color:#fff;border:0;border-radius:8px;padding:.65em 1em;text-decoration:none;cursor:pointer;font:inherit}pre{background:white;border:1px solid #d5deeb;border-radius:8px;padding:14px;white-space:pre;overflow-x:auto}iframe{border:0;width:100%;height:78vh;margin-top:16px}.file-grid{display:grid;grid-template-columns:minmax(180px,1fr) minmax(0,3fr);gap:16px;margin-top:16px}.files{display:flex;flex-direction:column;gap:6px;max-height:400px;overflow:auto}.files button{font-size:.9rem;text-align:left;overflow-wrap:anywhere}@media(max-width:680px){.file-grid{grid-template-columns:1fr}.files{max-height:200px}}");
+   const main = add(doc,doc.body,"main");
+   add(doc,main,"p","Loading / decrypting…");
+   return {win,doc,main};
+ }
+ function safeDownload(doc,bytes,type,name) {
+   const a = node(doc,"a","Download "+name);
+   a.href = toBlob(bytes,type); a.download = name; a.className = "dl";
+   a.rel = "noreferrer";
+   return a;
+ }
+ function button(doc,parent,label,fn) {const b=add(doc,parent,"button",label);b.addEventListener("click",fn);return b;}
+ async function renderPopup(target,resource,meta) {
+   const {doc,main,win}=target;
+   try {
+     const data = resource==="code" ? await json("listing") : await load(resource);
+     if (win.closed) return;
+     main.replaceChildren();
+     const nav=add(doc,main,"nav");
+     const back=add(doc,nav,"a","Back to homepage");
+     back.href=location.href; back.referrerPolicy="no-referrer";
+     if (resource !== "code") {
+       const label=meta.names[resource];
+       add(doc,main,"h1",label);
+       const dl=safeDownload(doc,data,"application/pdf",label);
+       nav.append(dl);
+       const direct=add(doc,nav,"a","Open PDF");
+       direct.href=dl.href; direct.target="_blank";direct.rel="noopener noreferrer";
+       const iframe=add(doc,main,"iframe");
+       iframe.title=label;iframe.src=dl.href;
+       return;
+     }
+     button(doc,nav,"Primary PDF",()=>showResource("doc1",meta));
+     button(doc,nav,"Download Code (.zip)",async e=>{
+       const b=e.currentTarget;b.disabled=true;
+       try {
+         const payload=await load("bundle");
+         const link=safeDownload(doc,payload,"application/zip",meta.names.bundle);
+         nav.append(link);link.click();b.remove();
+       } catch { b.textContent="Download unavailable. Retry";b.disabled=false; }
+     });
+     add(doc,main,"h1",data.title);
+     add(doc,main,"p",data.summary);
+     add(doc,main,"p",data.count+" files · "+data.bytes.toLocaleString("en-GB")+" bytes");
+     add(doc,main,"pre","SHA-256 "+data.sha256);
+     add(doc,main,"h2","Quick start");
+     add(doc,main,"pre",data.quickstart);
+     add(doc,main,"h2","Model weights");
+     add(doc,main,"p","Core (2.49M parameters) and MC (2.66M parameters) are provided separately on request.");
+     add(doc,main,"pre",data.weights);
+     add(doc,main,"h2","Browse source files");
+     add(doc,main,"pre",data.tree);
+     const grid=add(doc,main,"div");grid.className="file-grid";
+     const files=add(doc,grid,"div");files.className="files";
+     const viewer=add(doc,grid,"section");
+     const title=add(doc,viewer,"h3");const pre=add(doc,viewer,"pre");
+     function select(name){title.textContent=name;pre.textContent=data.files[name];}
+     for(const name of Object.keys(data.files))button(doc,files,name,()=>select(name));
+     select("README.md");
+   } catch {
+     main.replaceChildren(node(doc,"p","Restricted preview. This item could not be opened."));
+   }
+ }
+ function showResource(resource,meta) {
+   const target=pop("Private Preview");
+   if (target) {void renderPopup(target,resource,meta);return;}
+   // A host may block a window. Offer a direct user-activated download in that case.
+   const message=node(document,"p","Your browser blocked the new tab. ");
+   const retry=button(document,message,"Open preview",()=>{
+     const next=pop("Private Preview");
+     if(next){message.remove();void renderPopup(next,resource,meta);}
+   });
+   if(resource!=="code") button(document,message,"Prepare PDF download",async()=>{
+     try {message.append(safeDownload(document,await load(resource),"application/pdf",meta.names[resource]));}
+     catch {retry.textContent="Retry";}
+   });
+   document.querySelector(".actions").after(message);
+ }
+ try {
+   key=await crypto.subtle.importKey("raw",decode(match[1]),{name:"AES-GCM"},false,["decrypt"]);
+   const core=await json("core");
+   for(const [id,item] of Object.entries(core.assets))
+     urls.set(id,toBlob(decode(item.bytes),item.type));
+   window.previewFigure=async file=>{
+     const id="static/images/"+file+".png";
+     if(urls.has(id))return urls.get(id);
+     if(!(file in core.plates)) throw new Error("Unavailable");
+     if(!plates.has(file))plates.set(file,load("plates/"+core.plates[file]).then(raw=>toBlob(raw,"image/png")).catch(e=>{plates.delete(file);throw e;}));
+     return plates.get(file);
+   };
+   const template=document.createElement("template");template.innerHTML=core.html;
+   for(const img of template.content.querySelectorAll("[data-view-asset]")){
+     img.src=urls.get(img.dataset.viewAsset); delete img.dataset.viewAsset;
+   }
+   const css=core.css.replaceAll("../fonts/google-sans.woff2",urls.get("static/fonts/google-sans.woff2"));
+   add(document,document.head,"style",css);
+   const icon=node(document,"link");icon.rel="icon";icon.href=urls.get("static/images/logo.png");document.head.append(icon);
+   document.title=core.title;
+   document.body.replaceChildren(template.content);
+   const section=document.querySelector(".actions");
+   const info=node(document,"p","Manuscript built "+core.date+" · "); info.className="hero-preview-resources";
+   const supp=add(document,info,"a","Supplementary PDF");supp.href="#";supp.dataset.resource="doc2";
+   section.after(info);
+   for(const link of document.querySelectorAll("[data-resource]")){
+     link.querySelector(".resource-soon")?.remove();
+     for(const attr of ["role","aria-disabled","title"])link.removeAttribute(attr);
+     link.href="#";link.addEventListener("click",e=>{e.preventDefault();showResource(link.dataset.resource,core);});
+   }
+   // Anchor navigation must leave the capability fragment intact on refresh.
+   for(const a of document.querySelectorAll('a[href^="#"]:not([data-resource])')) {
+     a.addEventListener("click",e=>{
+       e.preventDefault();
+       const target=document.getElementById(a.getAttribute("href").slice(1));
+       if(target)target.scrollIntoView();
+     });
+   }
+   for(const script of core.scripts){
+     const element=document.createElement("script");element.textContent=script;document.body.append(element);
+   }
+   window.dispatchEvent(new Event("resize"));
+ } catch {
+   document.title="Private Preview";
+   document.body.replaceChildren(gate);
+ }
+})();
+</script></body></html>
